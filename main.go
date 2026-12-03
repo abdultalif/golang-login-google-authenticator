@@ -1,10 +1,22 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"go-authenticator/internal/config"
+	"go-authenticator/internal/delivery/http/handler"
+	"go-authenticator/internal/delivery/http/router"
 	"go-authenticator/internal/entity"
+	"go-authenticator/internal/repository"
+	"go-authenticator/internal/service"
+	"go-authenticator/pkg/crypto"
 	"log"
+	"log/slog"
 	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
@@ -33,14 +45,46 @@ func main() {
 		log.Fatalf("migrate: %v", err)
 	}
 
-	r := gin.Default()
+	// Dependency injection
+	aes, err := crypto.NewAESGCM(cfg.EncryptionKey)
+	if err != nil {
+		log.Fatalf("crypto: %v", err)
+	}
 
-	r.GET("/", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{
-			"message": "Pemanasan Dulu!",
-		})
+	userRepo := repository.NewUserRepository(db)
+
+	UserService := service.NewUserService(userRepo, aes, service.Config{
+		Issuer:        cfg.Issuer,
+		ResetURL:      cfg.ResetURL,
+		TempTokenTTL:  cfg.TempTokenTTL,
+		ResetTokenTTL: cfg.ResetTokenTTL,
 	})
 
-	r.Run(":8000")
+	router := router.NewRouter(handler.NewUserHandler(UserService))
 
+	srv := &http.Server{
+		Addr:              ":" + cfg.Port,
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+	}
+
+	go func() {
+		slog.Info("API berjalan", "addr", srv.Addr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("server: %v", err)
+		}
+	}()
+
+	stop, cancelSig := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancelSig()
+	<-stop.Done()
+
+	slog.Info("shutting down...")
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelShutdown()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		slog.Error("shutdown", "error", err)
+	}
 }

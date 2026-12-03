@@ -1,13 +1,15 @@
 package dto
 
+import "github.com/google/uuid"
+
 type RegisterInput struct{ Name, Email, Password string }
 
 type RegisterOutput struct {
-	UserID       string `json:"user_id"`
-	Email        string `json:"email"`
-	Secret       string `json:"totp_secret"`
-	OTPAuthURL   string `json:"otpauth_url"`
-	QRCodeBase64 string `json:"qr_code_base64"`
+	UserID       uuid.UUID `json:"user_id"`
+	Email        string    `json:"email"`
+	Secret       string    `json:"totp_secret"`
+	OTPAuthURL   string    `json:"otpauth_url"`
+	QRCodeBase64 string    `json:"qr_code_base64"`
 }
 
 type LoginOutput struct {
